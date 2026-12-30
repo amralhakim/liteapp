@@ -484,7 +484,7 @@ fn run_manager() {
                                     spawn_app_process(&entry.slug);
                                 }
                                 let notice = serde_json::to_string(&format!(
-                                    "Created & launched {} (Rust EcoQoS + RAM Trim)",
+                                    "Created & launched {} (Dynamic RAM governor)",
                                     entry.name
                                 ))
                                 .unwrap_or_else(|_| "\"Created\"".into());

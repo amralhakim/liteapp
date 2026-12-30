@@ -537,10 +537,10 @@
         <span>Press any website into a standalone desktop app</span>
       </div>
     </div>
-    <div class="telemetry-strip" title="Live Rust EcoQoS + Working-Set RAM trimmer">
+    <div class="telemetry-strip" title="Dynamic V8 heap ceiling + soft idle working-set RAM trim">
       <span class="led-dot"></span>
-      <span>EcoQoS ready</span>
-      <span id="hostRam"><b>~20 MB</b> host</span>
+      <span>RAM governor</span>
+      <span id="hostRam"><b>~24 MB</b> host</span>
     </div>
   </div>
 
@@ -567,7 +567,7 @@
       <div id="previewCart" class="cartridge-preview">
         <div class="cart-grip">
           <div class="grip-lines"><i></i><i></i><i></i></div>
-          <span id="prevMode" class="cart-notch">GPU + EcoQoS</span>
+          <span id="prevMode" class="cart-notch">Dynamic RAM</span>
         </div>
         <div class="cart-label">
           <div id="prevLens" class="cart-lens">L</div>
@@ -598,7 +598,7 @@
     </div>
 
     <div class="status-line">
-      <span id="statusMsg" class="msg">Auto-hibernates background RAM &amp; CPU via Windows 11 EcoQoS</span>
+      <span id="statusMsg" class="msg">Dynamic V8 heap ceiling + soft idle RAM trim (scales to your PC's memory)</span>
     </div>
   </div>
 
@@ -634,7 +634,7 @@
   function updatePreview() {
     const host = cleanHost(urlInput.value);
     const custom = nameInput.value.trim();
-    prevMode.textContent = state.eco ? '0% GPU Lock' : 'GPU + EcoQoS';
+    prevMode.textContent = state.eco ? '0% GPU Lock' : 'Dynamic RAM';
     if (!host) {
       prevTitle.textContent = 'Ready to press';
       prevDomain.textContent = 'your-site.com';
@@ -750,8 +750,8 @@
         </div>
         <div class="cart-foot">
           <div class="mini-switches">
-            <button class="mini-sw ${a.eco_gpu ? 'orange' : 'active'}" onclick="toggleOpt('${esc(a.slug)}','eco')" title="Toggle GPU + EcoQoS vs 0% GPU Lock">
-              ${a.eco_gpu ? '0% GPU' : 'EcoQoS'}
+            <button class="mini-sw ${a.eco_gpu ? 'orange' : 'active'}" onclick="toggleOpt('${esc(a.slug)}','eco')" title="Toggle Dynamic RAM vs 0% GPU Lock">
+              ${a.eco_gpu ? '0% GPU' : 'Dyn RAM'}
             </button>
             <button class="mini-sw ${a.adblock ? 'active' : ''}" onclick="toggleOpt('${esc(a.slug)}','adblock')" title="Toggle Ad & Tracker Shield">
               ${a.adblock ? 'Shield' : 'Ads On'}
