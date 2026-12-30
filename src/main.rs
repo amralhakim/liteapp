@@ -19,9 +19,7 @@ use std::os::windows::ffi::OsStrExt;
 use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 use tao::dpi::LogicalSize;
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
@@ -118,8 +116,7 @@ fn apply_window_icon(hwnd: isize, ico_path: &str) {
 }
 
 fn configure_webview_env(force_no_gpu: bool) {
-    // Lean Chromium flags: full smooth GPU acceleration by default, zero Chrome telemetry/sync/bloat,
-    // capped V8 heap & renderer count so memory stays tight.
+    // Strip Chrome telemetry/sync/extensions/bloat without capping V8 heap or starving renderers.
     let mut args = String::from(
         "--disable-background-networking \
          --disable-sync \
@@ -129,9 +126,7 @@ fn configure_webview_env(force_no_gpu: bool) {
          --disable-breakpad \
          --disable-domain-reliability \
          --no-first-run \
-         --disable-features=Translate,OptimizationHints,MediaRouter \
-         --renderer-process-limit=2 \
-         --js-flags=--max-old-space-size=256",
+         --disable-features=Translate,OptimizationHints,MediaRouter",
     );
     if force_no_gpu {
         args.push_str(" --disable-gpu --disable-gpu-compositing");
@@ -297,8 +292,6 @@ fn run_webapp(entry: AppEntry) {
         .expect("Failed to build WebView");
 
     let slug_save = entry.slug.clone();
-    let is_focused = Arc::new(AtomicBool::new(true));
-    let focus_gen = Arc::new(AtomicU64::new(0));
 
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
@@ -323,22 +316,7 @@ fn run_webapp(entry: AppEntry) {
                 event: WindowEvent::Focused(focused),
                 ..
             } => {
-                is_focused.store(focused, Ordering::SeqCst);
-                let gen = focus_gen.fetch_add(1, Ordering::SeqCst) + 1;
-                if focused {
-                    // Instant wake: restore full normal priority & turn off EcoQoS throttling
-                    std::thread::spawn(|| perf::set_background_efficiency(false));
-                } else {
-                    // Debounced 3s sleep: enable Windows 11 EcoQoS Efficiency Mode + flush unused RAM
-                    let f_flag = is_focused.clone();
-                    let f_gen = focus_gen.clone();
-                    std::thread::spawn(move || {
-                        std::thread::sleep(Duration::from_secs(3));
-                        if !f_flag.load(Ordering::SeqCst) && f_gen.load(Ordering::SeqCst) == gen {
-                            perf::set_background_efficiency(true);
-                        }
-                    });
-                }
+                perf::set_host_background_priority(!focused);
             }
             Event::WindowEvent {
                 event: WindowEvent::CloseRequested,
