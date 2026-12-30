@@ -65,7 +65,7 @@ Hard-capping V8 memory crashes heavy WASM/React sites (we learned that the hard 
 - **Single-instance per app:** Named Win32 mutex (`Local\LiteApp_Instance_<slug>`) focuses your existing window instead of spawning duplicate locked profiles.
 - **Built-in Ad & Tracker Shield (`src/adblock.js`):** Blocks common ad/analytics endpoints at `fetch`/`XHR` level and hides ad containers with zero browser extensions.
 - **Smart popup & OAuth handling:** Same-site links and common OAuth flows (Google, Apple, Microsoft, Auth0) navigate inside the app; external links open in your default browser.
-- **Zero-dependency `.ico` generator (`src/shortcut.rs`):** Fetches site favicons, wraps PNGs into Vista+ `.ico` containers in pure Rust, and creates Desktop & Start Menu `.lnk` shortcuts.
+- **Direct hi-res icon scraper & `.ico` packer (`src/shortcut.rs`):** Scrapes `apple-touch-icon`, `<link rel="icon">`, and web app `manifest` JSON directly from the website (picking the sharpest `128–512px` PNG/ICO), wraps it into a Vista+ `.ico` in pure Rust, and creates Desktop & Start Menu `.lnk` shortcuts.
 - **Dark titlebar & geometry persistence:** Uses `DWMWA_USE_IMMERSIVE_DARK_MODE` and remembers each app's window size & maximized state.
 - **Optional `0% GPU Lock`:** Per-app toggle passes `--disable-gpu --disable-gpu-compositing` if you want zero GPU usage (useful when rendering, gaming, or running heavy GPU workloads).
 

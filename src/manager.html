@@ -647,7 +647,19 @@
     prevTitle.textContent = custom || pretty;
     prevDomain.textContent = bare;
     if (bare.includes('.')) {
-      prevLens.innerHTML = `<img src="https://www.google.com/s2/favicons?domain=${encodeURIComponent(bare)}&sz=64" onerror="this.remove()" />`;
+      const fb = `https://www.google.com/s2/favicons?domain=${encodeURIComponent(bare)}&sz=128`;
+      const img = document.createElement('img');
+      img.alt = '';
+      img.src = `https://${bare}/apple-touch-icon.png`;
+      img.dataset.step = '0';
+      img.onerror = () => {
+        const s = Number(img.dataset.step);
+        if (s === 0) { img.dataset.step = '1'; img.src = `https://${bare}/favicon.ico`; }
+        else if (s === 1) { img.dataset.step = '2'; img.src = fb; }
+        else { img.remove(); }
+      };
+      prevLens.textContent = '';
+      prevLens.appendChild(img);
     } else {
       prevLens.textContent = (pretty[0] || 'L').toUpperCase();
     }

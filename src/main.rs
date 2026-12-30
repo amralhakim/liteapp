@@ -10,8 +10,8 @@ use config::{
 };
 use serde::Deserialize;
 use shortcut::{
-    create_shortcut, desktop_shortcut_path, fetch_and_save_icon, fetch_page_title,
-    open_external_url, remove_shortcuts, start_menu_shortcut_path,
+    create_shortcut, desktop_shortcut_path, fetch_site_metadata, open_external_url,
+    remove_shortcuts, start_menu_shortcut_path,
 };
 use std::ffi::OsStr;
 use std::fs;
@@ -170,11 +170,12 @@ fn create_or_update_app(
         return Err("Invalid website URL".to_string());
     }
     let slug = slugify(&host.strip_prefix("www.").unwrap_or(&host));
+    let meta = fetch_site_metadata(&slug, &url, &host);
     let name = match custom_name.map(|s| s.trim()).filter(|s| !s.is_empty()) {
         Some(n) => n.to_string(),
-        None => fetch_page_title(&url).unwrap_or_else(|| pretty_name_from_host(&host)),
+        None => meta.title.unwrap_or_else(|| pretty_name_from_host(&host)),
     };
-    let (icon_path, icon_data_url) = fetch_and_save_icon(&slug, &host);
+    let (icon_path, icon_data_url) = (meta.icon_path, meta.icon_data_url);
 
     let mut reg = load_registry();
     let existing_dims = reg
@@ -529,6 +530,20 @@ fn run_manager() {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+
+    // CLI mode: --refresh-icons (re-scrapes crisp icons directly from every saved site)
+    if args.iter().any(|a| a == "--refresh-icons") {
+        let mut reg = load_registry();
+        for a in reg.apps.iter_mut() {
+            let meta = fetch_site_metadata(&a.slug, &a.url, &a.host);
+            if !meta.icon_path.is_empty() {
+                a.icon_path = meta.icon_path;
+                a.icon_data_url = meta.icon_data_url;
+            }
+        }
+        save_registry(&reg);
+        return;
+    }
 
     // CLI mode: --create <url> [--name <name>] [--no-gpu] [--no-adblock] [--launch]
     if let Some(pos) = args.iter().position(|a| a == "--create") {
