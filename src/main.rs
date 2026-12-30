@@ -19,7 +19,9 @@ use std::os::windows::ffi::OsStrExt;
 use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tao::dpi::LogicalSize;
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
@@ -116,8 +118,10 @@ fn apply_window_icon(hwnd: isize, ico_path: &str) {
 }
 
 fn configure_webview_env(force_no_gpu: bool) {
-    // Strip Chrome telemetry/sync/extensions/bloat without capping V8 heap or starving renderers.
-    let mut args = String::from(
+    // Dynamic V8 heap ceiling scaled to installed RAM (1024–4096 MB) — zero OOM crashes on WASM sites,
+    // while preventing runaway leaks + stripping Chrome telemetry/sync/extensions.
+    let v8_max_mb = perf::dynamic_v8_heap_mb();
+    let mut args = format!(
         "--disable-background-networking \
          --disable-sync \
          --disable-default-apps \
@@ -126,7 +130,9 @@ fn configure_webview_env(force_no_gpu: bool) {
          --disable-breakpad \
          --disable-domain-reliability \
          --no-first-run \
-         --disable-features=Translate,OptimizationHints,MediaRouter",
+         --disable-features=Translate,OptimizationHints,MediaRouter \
+         --js-flags=--max-old-space-size={}",
+        v8_max_mb
     );
     if force_no_gpu {
         args.push_str(" --disable-gpu --disable-gpu-compositing");
@@ -292,6 +298,8 @@ fn run_webapp(entry: AppEntry) {
         .expect("Failed to build WebView");
 
     let slug_save = entry.slug.clone();
+    let is_focused = Arc::new(AtomicBool::new(true));
+    let focus_gen = Arc::new(AtomicU64::new(0));
 
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
@@ -316,7 +324,20 @@ fn run_webapp(entry: AppEntry) {
                 event: WindowEvent::Focused(focused),
                 ..
             } => {
+                is_focused.store(focused, Ordering::SeqCst);
+                let gen = focus_gen.fetch_add(1, Ordering::SeqCst) + 1;
                 perf::set_host_background_priority(!focused);
+                if !focused {
+                    // After 20s idle in background, gently apply a soft RAM ceiling scaled to available system RAM.
+                    let f_flag = is_focused.clone();
+                    let f_gen = focus_gen.clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(Duration::from_secs(20));
+                        if !f_flag.load(Ordering::SeqCst) && f_gen.load(Ordering::SeqCst) == gen {
+                            perf::apply_dynamic_idle_soft_cap();
+                        }
+                    });
+                }
             }
             Event::WindowEvent {
                 event: WindowEvent::CloseRequested,
