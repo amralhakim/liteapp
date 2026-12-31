@@ -3,6 +3,7 @@
 mod config;
 mod perf;
 mod shortcut;
+mod win_identity;
 
 use config::{
     extract_host, load_registry, normalize_url, now_unix, pretty_name_from_host, profile_dir_for,
@@ -86,6 +87,17 @@ fn enable_dark_titlebar(hwnd: isize) {
     }
 }
 
+fn ensure_effective_icon(icon_path: &str) -> String {
+    if !icon_path.is_empty() && Path::new(icon_path).exists() {
+        return icon_path.to_string();
+    }
+    let fallback = config::icons_dir().join("_liteapp.ico");
+    if !fallback.exists() {
+        let _ = fs::write(&fallback, LITEAPP_ICO);
+    }
+    fallback.to_string_lossy().to_string()
+}
+
 fn apply_window_icon(hwnd: isize, ico_path: &str) {
     if ico_path.is_empty() || !Path::new(ico_path).exists() {
         return;
@@ -114,6 +126,7 @@ fn apply_window_icon(hwnd: isize, ico_path: &str) {
         if !h_small.is_null() {
             SendMessageW(hwnd as _, WM_SETICON, ICON_SMALL as usize, h_small as isize);
         }
+        win_identity::apply_class_icons(hwnd, h_big as isize, h_small as isize);
     }
 }
 
@@ -203,6 +216,9 @@ fn create_or_update_app(
     reg.apps.insert(0, entry.clone());
     save_registry(&reg);
 
+    let effective_ico = ensure_effective_icon(&icon_path);
+    win_identity::register_app_id(&format!("LiteApp.WebApp.{}", slug), &name, &effective_ico);
+
     if let Ok(exe) = std::env::current_exe() {
         let args = format!("--app {}", slug);
         let desc = format!("{} (LiteApp)", name);
@@ -230,7 +246,11 @@ fn run_webapp(entry: AppEntry) {
         None => return,
     };
 
-    set_app_user_model_id(&format!("LiteApp.WebApp.{}", entry.slug));
+    let app_id = format!("LiteApp.WebApp.{}", entry.slug);
+    let effective_ico = ensure_effective_icon(&entry.icon_path);
+    win_identity::register_app_id(&app_id, &entry.name, &effective_ico);
+
+    set_app_user_model_id(&app_id);
     configure_webview_env(entry.eco_gpu);
 
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
@@ -244,8 +264,12 @@ fn run_webapp(entry: AppEntry) {
         .expect("Failed to create window");
 
     let hwnd = window.hwnd();
+    let relaunch_cmd = std::env::current_exe()
+        .map(|p| format!("\"{}\" --app {}", p.display(), entry.slug))
+        .unwrap_or_default();
+    win_identity::apply_hwnd_app_identity(hwnd, &app_id, &entry.name, &effective_ico, &relaunch_cmd);
     enable_dark_titlebar(hwnd);
-    apply_window_icon(hwnd, &entry.icon_path);
+    apply_window_icon(hwnd, &effective_ico);
 
     let profile = profile_dir_for(&entry.slug);
     let mut web_ctx = WebContext::new(Some(profile));
@@ -368,7 +392,11 @@ fn run_manager() {
         None => return,
     };
 
-    set_app_user_model_id("LiteApp.Manager");
+    let mgr_id = "LiteApp.Manager";
+    let mgr_ico = ensure_effective_icon("");
+    win_identity::register_app_id(mgr_id, "LiteApp", &mgr_ico);
+
+    set_app_user_model_id(mgr_id);
     // Manager UI itself stays at 0% GPU
     configure_webview_env(true);
 
@@ -382,12 +410,13 @@ fn run_manager() {
         .build(&event_loop)
         .expect("Failed to create manager window");
 
-    enable_dark_titlebar(window.hwnd());
-    let mgr_ico = config::icons_dir().join("_liteapp.ico");
-    if !mgr_ico.exists() {
-        let _ = fs::write(&mgr_ico, LITEAPP_ICO);
-    }
-    apply_window_icon(window.hwnd(), &mgr_ico.to_string_lossy());
+    let hwnd = window.hwnd();
+    let relaunch_cmd = std::env::current_exe()
+        .map(|p| format!("\"{}\"", p.display()))
+        .unwrap_or_default();
+    win_identity::apply_hwnd_app_identity(hwnd, mgr_id, "LiteApp", &mgr_ico, &relaunch_cmd);
+    enable_dark_titlebar(hwnd);
+    apply_window_icon(hwnd, &mgr_ico);
 
     let profile = profile_dir_for("_manager");
     let mut web_ctx = WebContext::new(Some(profile));
@@ -443,6 +472,10 @@ fn run_manager() {
                         if let Some(pos) = reg.apps.iter().position(|x| x.slug == slug) {
                             let removed = reg.apps.remove(pos);
                             remove_shortcuts(&removed.name);
+                            win_identity::unregister_app_id(&format!(
+                                "LiteApp.WebApp.{}",
+                                removed.slug
+                            ));
                             if !removed.icon_path.is_empty() {
                                 let _ = fs::remove_file(&removed.icon_path);
                             }
