@@ -11,7 +11,7 @@ use config::{
 };
 use serde::Deserialize;
 use shortcut::{
-    create_shortcut, desktop_shortcut_path, fetch_site_metadata, open_external_url,
+    desktop_shortcut_path, fetch_site_metadata, open_external_url,
     remove_shortcuts, start_menu_shortcut_path,
 };
 use std::ffi::OsStr;
@@ -217,21 +217,30 @@ fn create_or_update_app(
     save_registry(&reg);
 
     let effective_ico = ensure_effective_icon(&icon_path);
-    win_identity::register_app_id(&format!("LiteApp.WebApp.{}", slug), &name, &effective_ico);
+    let app_id = format!("LiteApp.WebApp.{}", slug);
+    win_identity::register_app_id(&app_id, &name, &effective_ico);
 
     if let Ok(exe) = std::env::current_exe() {
         let args = format!("--app {}", slug);
         let desc = format!("{} (LiteApp)", name);
         if make_desktop {
-            create_shortcut(&desktop_shortcut_path(&name), &exe, &args, &icon_path, &desc);
+            let _ = win_identity::create_shortcut_with_aumid(
+                &desktop_shortcut_path(&name),
+                &exe,
+                &args,
+                &effective_ico,
+                &desc,
+                &app_id,
+            );
         }
         if make_start_menu {
-            create_shortcut(
+            let _ = win_identity::create_shortcut_with_aumid(
                 &start_menu_shortcut_path(&name),
                 &exe,
                 &args,
-                &icon_path,
+                &effective_ico,
                 &desc,
+                &app_id,
             );
         }
     }

@@ -558,6 +558,7 @@ fn sanitize_filename(name: &str) -> String {
         .to_string()
 }
 
+#[allow(dead_code)]
 pub fn create_shortcut(
     lnk_path: &Path,
     exe_path: &Path,

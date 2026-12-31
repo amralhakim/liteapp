@@ -238,3 +238,137 @@ pub fn unregister_app_id(app_id: &str) {
         let _ = RegDeleteTreeW(HKEY_CURRENT_USER, sub.as_ptr());
     }
 }
+
+// CLSID_ShellLink: {00021401-0000-0000-C000-000000000046}
+const CLSID_SHELL_LINK: Guid = Guid {
+    data1: 0x0002_1401,
+    data2: 0x0000,
+    data3: 0x0000,
+    data4: [0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46],
+};
+// IID_IShellLinkW: {000214F9-0000-0000-C000-000000000046}
+const IID_ISHELL_LINK_W: Guid = Guid {
+    data1: 0x0002_14F9,
+    data2: 0x0000,
+    data3: 0x0000,
+    data4: [0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46],
+};
+// IID_IPersistFile: {0000010B-0000-0000-C000-000000000046}
+const IID_IPERSIST_FILE: Guid = Guid {
+    data1: 0x0000_010B,
+    data2: 0x0000,
+    data3: 0x0000,
+    data4: [0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46],
+};
+const CLSCTX_INPROC_SERVER: u32 = 1;
+const COINIT_APARTMENTTHREADED: u32 = 2;
+
+#[repr(C)]
+struct ComObj {
+    vtbl: *const usize,
+}
+
+#[link(name = "ole32")]
+extern "system" {
+    fn CoInitializeEx(pv_reserved: *const std::ffi::c_void, dw_co_init: u32) -> i32;
+    fn CoCreateInstance(
+        rclsid: *const Guid,
+        p_unk_outer: *mut std::ffi::c_void,
+        dw_cls_context: u32,
+        riid: *const Guid,
+        ppv: *mut *mut ComObj,
+    ) -> i32;
+}
+
+/// Creates a Windows `.lnk` shortcut WITH `System.AppUserModel.ID` stamped inside it via COM.
+/// This causes Windows Shell to index the app into `FOLDERID_AppsFolder` under `app_id`,
+/// so Taskbar, Start Menu, and docks like Windhawk `mac-island-dock` load the real website icon.
+pub fn create_shortcut_with_aumid(
+    lnk_path: &Path,
+    exe_path: &Path,
+    args: &str,
+    icon_path: &str,
+    description: &str,
+    app_id: &str,
+) -> bool {
+    if let Some(parent) = lnk_path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    unsafe {
+        let _ = CoInitializeEx(null(), COINIT_APARTMENTTHREADED);
+        let mut sl: *mut ComObj = null_mut();
+        if CoCreateInstance(
+            &CLSID_SHELL_LINK,
+            null_mut(),
+            CLSCTX_INPROC_SERVER,
+            &IID_ISHELL_LINK_W,
+            &mut sl,
+        ) < 0
+            || sl.is_null()
+        {
+            return false;
+        }
+        let vt = (*sl).vtbl;
+        // IShellLinkW vtable offsets:
+        // 0 QueryInterface, 1 AddRef, 2 Release, 7 SetDescription, 9 SetWorkingDirectory,
+        // 11 SetArguments, 17 SetIconLocation, 20 SetPath
+        let qi: unsafe extern "system" fn(*mut ComObj, *const Guid, *mut *mut ComObj) -> i32 =
+            std::mem::transmute(*vt.add(0));
+        let release: unsafe extern "system" fn(*mut ComObj) -> u32 =
+            std::mem::transmute(*vt.add(2));
+        let set_desc: unsafe extern "system" fn(*mut ComObj, *const u16) -> i32 =
+            std::mem::transmute(*vt.add(7));
+        let set_dir: unsafe extern "system" fn(*mut ComObj, *const u16) -> i32 =
+            std::mem::transmute(*vt.add(9));
+        let set_args: unsafe extern "system" fn(*mut ComObj, *const u16) -> i32 =
+            std::mem::transmute(*vt.add(11));
+        let set_icon: unsafe extern "system" fn(*mut ComObj, *const u16, i32) -> i32 =
+            std::mem::transmute(*vt.add(17));
+        let set_path: unsafe extern "system" fn(*mut ComObj, *const u16) -> i32 =
+            std::mem::transmute(*vt.add(20));
+
+        let exe_w = to_wide(&exe_path.to_string_lossy());
+        let args_w = to_wide(args);
+        let dir_w = to_wide(&exe_path.parent().unwrap_or(Path::new(".")).to_string_lossy());
+        let desc_w = to_wide(description);
+        let exe_str = exe_path.to_string_lossy();
+        let ico_str = if !icon_path.is_empty() && Path::new(icon_path).exists() {
+            icon_path
+        } else {
+            &*exe_str
+        };
+        let ico_w = to_wide(ico_str);
+        let _ = set_path(sl, exe_w.as_ptr());
+        let _ = set_args(sl, args_w.as_ptr());
+        let _ = set_dir(sl, dir_w.as_ptr());
+        let _ = set_desc(sl, desc_w.as_ptr());
+        let _ = set_icon(sl, ico_w.as_ptr(), 0);
+
+        if !app_id.is_empty() {
+            let mut ps: *mut ComObj = null_mut();
+            if qi(sl, &IID_IPROPERTY_STORE, &mut ps) >= 0 && !ps.is_null() {
+                let store = ps as *mut IPropertyStore;
+                set_prop_str(store, &PKEY_AUMID_ID, app_id);
+                let _ = ((*(*store).vtbl).commit)(store);
+                let _ = ((*(*store).vtbl).release)(store);
+            }
+        }
+
+        let mut ok = false;
+        let mut pf: *mut ComObj = null_mut();
+        if qi(sl, &IID_IPERSIST_FILE, &mut pf) >= 0 && !pf.is_null() {
+            let pvt = (*pf).vtbl;
+            // IPersistFile::Save is vtable slot 6
+            let save: unsafe extern "system" fn(*mut ComObj, *const u16, i32) -> i32 =
+                std::mem::transmute(*pvt.add(6));
+            let pf_rel: unsafe extern "system" fn(*mut ComObj) -> u32 =
+                std::mem::transmute(*pvt.add(2));
+            let lnk_w = to_wide(&lnk_path.to_string_lossy());
+            ok = save(pf, lnk_w.as_ptr(), 1) >= 0;
+            let _ = pf_rel(pf);
+        }
+
+        let _ = release(sl);
+        ok
+    }
+}
